@@ -60,6 +60,13 @@ if(NOT ENABLE_MULTI_DEVICE)
   list(FILTER SRC_CU EXCLUDE REGEX "customAllReduceKernels*.*cu$")
 endif()
 
+if(NOT BUILD_PYT)
+  # tinygemm2_cuda.cu wraps launch_tinygemm2 in a torch::Tensor API only used
+  # by thop; exclude it from kernels_src when PyTorch is not being built.
+  list(FILTER SRC_CU EXCLUDE REGEX "tinygemm2/.*")
+  list(FILTER SRC_CPP EXCLUDE REGEX "tinygemm2/.*")
+endif()
+
 # Lower CUDA optimization level when FAST_BUILD is enabled to speed up
 # compilation. CMake by default adds -O3 to CMAKE_CUDA_FLAGS_RELEASE. We
 # override it here before creating the target to avoid the "incompatible

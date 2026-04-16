@@ -134,7 +134,11 @@ CacheTransceiver::CacheTransceiver(kv_cache_manager::BaseKVCacheManager* cacheMa
     }
     else
     {
+#ifdef TORCH_CUDA
         mGroupComm = std::make_shared<CacheTransceiverComm>(tensorrt_llm::pg_utils::get_world_pg());
+#else
+        TLLM_THROW("ProcessGroup communicator requires a TORCH_CUDA build");
+#endif
     }
 
     if (worldConfig.isTensorParallel() || worldConfig.isContextParallel())
@@ -408,10 +412,14 @@ std::vector<LlmRequest::RequestIdType> gatherRequestIds(
     }
     else
     {
+#ifdef TORCH_CUDA
         mComm->allgather(&localSize, std::ref(sizes), {});
         size_t totalSize = std::accumulate(sizes.begin(), sizes.end(), 0);
         retData.resize(totalSize);
         mComm->allgatherv(std::ref(requestIds), std::ref(retData), std::cref(sizes), {});
+#else
+        TLLM_THROW("PG allgather requires TORCH_CUDA build");
+#endif
     }
     return retData;
 }
@@ -437,7 +445,11 @@ void updateKVCacheTransferBW(std::shared_ptr<CacheTransceiverComm> const& mComm,
     }
     else
     {
+#ifdef TORCH_CUDA
         mComm->allgather(std::ref(sendBuffer), std::ref(recvBuffer), {});
+#else
+        TLLM_THROW("PG allgather requires TORCH_CUDA build");
+#endif
     }
 
     su::VectorWrapBuf<char> strbuf(recvBuffer);
@@ -462,7 +474,11 @@ void updateKVCacheTransferBW(std::shared_ptr<CacheTransceiverComm> const& mComm,
     }
     else
     {
+#ifdef TORCH_CUDA
         mComm->allgather(&localKVCacheSize, std::ref(allKVCacheSizes), {});
+#else
+        TLLM_THROW("PG allgather requires TORCH_CUDA build");
+#endif
     }
 
     std::size_t totalKVCacheSize = 0;
@@ -648,8 +664,10 @@ void CacheTransceiver::checkGenTransferStatus(std::optional<int> const& atLeastR
         }
         else
         {
+#ifdef TORCH_CUDA
             TLLM_LOG_DEBUG(tensorrt_llm::pg_utils::get_world_pg()->getRank(),
                 " checkGenTransferStatus at least from freqVec requestId: %zu ", freqVec.at(idx).first);
+#endif // TORCH_CUDA
         }
         idx++;
     }
@@ -673,9 +691,11 @@ void CacheTransceiver::checkGenTransferStatus(std::optional<int> const& atLeastR
             }
             else
             {
+#ifdef TORCH_CUDA
                 TLLM_LOG_DEBUG(tensorrt_llm::pg_utils::get_world_pg()->getRank(),
                     " checkGenTransferStatus at least from RequesterFuture requestId: %zu atLeastRequestNum:%d",
                     mRequesterFutures.at(idx).first->mRequestId, atLeastRequestNum.value_or(0));
+#endif // TORCH_CUDA
             }
         }
         idx++;
@@ -693,8 +713,10 @@ void CacheTransceiver::checkGenTransferStatus(std::optional<int> const& atLeastR
         }
         else
         {
+#ifdef TORCH_CUDA
             TLLM_LOG_DEBUG(tensorrt_llm::pg_utils::get_world_pg()->getRank(),
                 " checkGenTransferStatus freqVec requestId: %zu,freq:%d  ", requestId, freq);
+#endif // TORCH_CUDA
         }
     }
     if (useMPI())
@@ -705,9 +727,11 @@ void CacheTransceiver::checkGenTransferStatus(std::optional<int> const& atLeastR
     }
     else
     {
+#ifdef TORCH_CUDA
         TLLM_LOG_DEBUG(tensorrt_llm::pg_utils::get_world_pg()->getRank(),
             " checkGenTransferStatus toCompleteIdSet size: %zu, atLeastRequestNum: %d ", toCompleteIdSet.size(),
             atLeastRequestNum.value_or(0));
+#endif // TORCH_CUDA
     }
     for (auto it = mRequesterFutures.begin(); it != mRequesterFutures.end();)
     {
@@ -739,9 +763,11 @@ void CacheTransceiver::checkGenTransferStatus(std::optional<int> const& atLeastR
             }
             else
             {
+#ifdef TORCH_CUDA
                 TLLM_LOG_DEBUG(tensorrt_llm::pg_utils::get_world_pg()->getRank(),
                     "**** it->first->mRequestId: %ld, context request ID: %ld ******** get feature ***",
                     it->first->mRequestId, it->first->getContextPhaseParams().value().getReqId());
+#endif // TORCH_CUDA
             }
             it = mRequesterFutures.erase(it);
         }

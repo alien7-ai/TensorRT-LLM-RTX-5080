@@ -19,15 +19,18 @@
 #include "tensorrt_llm/common/config.h"
 #include "tensorrt_llm/runtime/iTensor.h"
 
-#include <ATen/cuda/CUDAContext.h>
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 #include <nvtx3/nvToolsExt.h>
+
+#include <cstdio>
+#include <optional>
+
+#ifdef TORCH_CUDA
+#include <ATen/cuda/CUDAContext.h>
 #include <torch/custom_class.h>
 #include <torch/extension.h>
 #include <torch/script.h>
-
-#include <cstdio>
 
 #define CHECK_TYPE(x, st)                                                                                              \
     TORCH_CHECK(x.scalar_type() == st, #x " dtype is ", x.scalar_type(), ", while ", st, " is expected")
@@ -54,12 +57,20 @@
     }
 #define PRINT_TENSOR(x) std::cout << #x << ":\n" << x << std::endl
 #define PRINT_TENSOR_SIZE(x) std::cout << "size of " << #x << ": " << x.sizes() << std::endl
+#endif // TORCH_CUDA
 
 TRTLLM_NAMESPACE_BEGIN
 
 namespace torch_ext
 {
 
+// from: cpp/tensorrt_llm/plugins/common/gemmPluginProfiler.h
+int nextPowerOfTwo(int v);
+
+// from: cpp/tensorrt_llm/plugins/lowLatencyGemmPlugin/lowLatencyGemmPlugin.cpp
+std::optional<float> getFloatEnv(char const* name);
+
+#ifdef TORCH_CUDA
 // TODO: switch to use torch native fp4 dtype when ready
 constexpr auto FLOAT4_E2M1X2 = torch::ScalarType::Byte; // uint8_t
 constexpr auto SF_DTYPE = torch::ScalarType::Byte;      // uint8_t
@@ -87,13 +98,8 @@ tensorrt_llm::runtime::ITensor::UniquePtr convert_tensor(torch::Tensor tensor);
 
 size_t sizeBytes(torch::Tensor tensor);
 
-// from: cpp/tensorrt_llm/plugins/common/gemmPluginProfiler.h
-int nextPowerOfTwo(int v);
-
-// from: cpp/tensorrt_llm/plugins/lowLatencyGemmPlugin/lowLatencyGemmPlugin.cpp
-std::optional<float> getFloatEnv(char const* name);
-
 cudaDataType_t convert_torch_dtype(torch::ScalarType dtype);
+#endif // TORCH_CUDA
 
 } // namespace torch_ext
 

@@ -21,13 +21,29 @@
 #include <functional>
 #include <memory>
 #include <numeric>
-#include <torch/csrc/distributed/c10d/ProcessGroup.hpp>
-#include <torch/torch.h>
 #include <vector>
 
 #include "tensorrt_llm/common/assert.h"
 #include "tensorrt_llm/common/logger.h"
 #include "tensorrt_llm/common/tllmException.h"
+
+inline bool useMPI()
+{
+    bool result = true;
+    char* val = std::getenv("TLLM_DISABLE_MPI");
+    if (val != nullptr && std::string(val) == "1")
+    {
+        result = false;
+    }
+    return result;
+}
+
+#ifdef TORCH_CUDA
+#include <torch/csrc/distributed/c10d/ProcessGroup.hpp>
+#include <torch/torch.h>
+#endif // TORCH_CUDA
+
+#ifdef TORCH_CUDA
 
 // Check async op.
 inline c10::intrusive_ptr<c10d::Work> pgCheckHelper(
@@ -63,17 +79,6 @@ inline void pgCheckHelper(bool success, char const* const file, int const line, 
 
 #define PGCHECK_THROW(op) pgCheckHelper(op, __FILE__, __LINE__, #op)
 #define PGCHECK_THROW_WITH_INFO(op, info) pgCheckHelper(op, __FILE__, __LINE__, info)
-
-inline bool useMPI()
-{
-    bool useMPI = true;
-    char* val = std::getenv("TLLM_DISABLE_MPI");
-    if (val != nullptr && std::string(val) == "1")
-    {
-        useMPI = false;
-    }
-    return useMPI;
-}
 
 namespace tensorrt_llm::pg_utils
 {
@@ -282,3 +287,5 @@ struct PgHelper
 };
 
 } // namespace tensorrt_llm::pg_utils
+
+#endif // TORCH_CUDA

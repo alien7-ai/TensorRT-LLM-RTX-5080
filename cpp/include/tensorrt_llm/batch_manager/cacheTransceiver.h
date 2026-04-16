@@ -30,10 +30,12 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#ifdef TORCH_CUDA
 #include <pybind11/pybind11.h>
 #include <torch/csrc/jit/python/pybind_utils.h>
 #include <torch/custom_class.h>
 #include <torch/python.h>
+#endif // TORCH_CUDA
 #include <type_traits>
 #include <vector>
 
@@ -68,11 +70,13 @@ public:
     {
     }
 
+#ifdef TORCH_CUDA
     // Construct from a ProcessGroup communicator
     explicit CacheTransceiverComm(c10::intrusive_ptr<c10d::ProcessGroup> pgComm)
         : mPgComm(std::move(pgComm))
     {
     }
+#endif // TORCH_CUDA
 
     ~CacheTransceiverComm() = default;
 
@@ -87,7 +91,11 @@ public:
         {
             return mMpiComm->getRank();
         }
+#ifdef TORCH_CUDA
         return mPgComm->getRank();
+#else
+        TLLM_THROW("ProcessGroup communicator requires a TORCH_CUDA build");
+#endif
     }
 
     int getSize() const
@@ -96,7 +104,11 @@ public:
         {
             return mMpiComm->getSize();
         }
+#ifdef TORCH_CUDA
         return mPgComm->getSize();
+#else
+        TLLM_THROW("ProcessGroup communicator requires a TORCH_CUDA build");
+#endif
     }
 
     void allgather(void const* sendbuf, void* recvbuf, int count, mpi::MpiType dtype) const
@@ -109,6 +121,7 @@ public:
         TLLM_THROW("Input arguments only supported in mpi");
     }
 
+#ifdef TORCH_CUDA
     template <typename Input, typename Output>
     bool allgather(Input input, Output output, c10d::AllgatherOptions options = c10d::AllgatherOptions()) const
     {
@@ -134,6 +147,7 @@ public:
         PGCHECK_THROW(pgh.allgatherv(input, output, sizes, options));
         return true;
     }
+#endif // TORCH_CUDA
 
     bool allgatherv(void const* sendbuf, int sendcount, mpi::MpiType sendtype, void* recvbuf,
         std::vector<int> const& recvcounts, std::vector<int> const& displs, mpi::MpiType recvtype) const
@@ -153,6 +167,7 @@ public:
             auto subgroup = mMpiComm->split(color, key);
             return CacheTransceiverComm(std::make_shared<mpi::MpiComm const>(std::move(subgroup)));
         }
+#ifdef TORCH_CUDA
         bool const initialized = Py_IsInitialized();
         TLLM_CHECK_WITH_INFO(initialized, "Trying to use ProcessGroup communicator but Python is not initialized");
         try
@@ -174,11 +189,16 @@ public:
         {
             TLLM_THROW("Failed to split process group");
         }
+#else
+        TLLM_THROW("ProcessGroup communicator requires a TORCH_CUDA build");
+#endif
     }
 
 private:
     std::shared_ptr<mpi::MpiComm const> mMpiComm;
+#ifdef TORCH_CUDA
     c10::intrusive_ptr<c10d::ProcessGroup> mPgComm;
+#endif
 };
 
 class CacheTransceiverFactory

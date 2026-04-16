@@ -22,10 +22,12 @@
 #include "tensorrt_llm/runtime/utils/multiDeviceUtils.h"
 
 #if ENABLE_MULTI_DEVICE
-#include <ATen/cuda/CUDAContext.h>
 #include <cuda_runtime_api.h>
 #include <nccl.h>
+#ifdef TORCH_CUDA
+#include <ATen/cuda/CUDAContext.h>
 #include <torch/extension.h>
+#endif // TORCH_CUDA
 #endif
 
 #include <algorithm>
@@ -343,6 +345,7 @@ private:
     NCCLWindowBuffer mBuffer;
 };
 
+#ifdef TORCH_CUDA
 // Creates a PyTorch tensor backed by an NCCL window buffer.
 // The tensor will automatically release the buffer back to the pool when destroyed.
 // This is analogous to torch_ext::create_userbuffers_tensor() but for NCCLWindowAllocator.
@@ -399,6 +402,7 @@ inline std::pair<torch::Tensor, NCCLWindowBuffer> createNCCLWindowTensor(
 
     return std::make_pair(tensor, buffer);
 }
+#endif // TORCH_CUDA
 
 #endif // NCCL_VERSION_CODE >= NCCL_VERSION(2, 28, 0)
 

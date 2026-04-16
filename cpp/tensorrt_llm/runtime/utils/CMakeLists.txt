@@ -13,8 +13,17 @@
 # License for the specific language governing permissions and limitations under
 # the License.
 
+# pg_utils depends on PyTorch process-group types; find Torch here so
+# TORCH_INCLUDE_DIRS is populated even when BUILD_PYT=OFF.
+if(NOT Torch_FOUND)
+  find_package(Torch REQUIRED)
+endif()
+
 # Create the pg_utils shared library
 add_library(pg_utils SHARED pgUtils.cpp)
+# pg_utils is a torch-only library; always expose TORCH_CUDA so its
+# implementation can see the c10d types guarded in pgUtils.h.
+target_compile_definitions(pg_utils PRIVATE TORCH_CUDA=1)
 
 set_property(TARGET pg_utils PROPERTY POSITION_INDEPENDENT_CODE ON)
 

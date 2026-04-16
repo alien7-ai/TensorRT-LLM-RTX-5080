@@ -345,7 +345,11 @@ NCCLWindowBuffer NCCLWindowAllocator::requestBuffer(ncclComm_t comm, size_t size
     }
 
     // No available buffer found, avoid registration during CUDA graph capture
+#ifdef TORCH_CUDA
     auto stream = at::cuda::getCurrentCUDAStream();
+#else
+    auto stream = cudaStreamPerThread;
+#endif
     cudaStreamCaptureStatus capture_status = cudaStreamCaptureStatusNone;
     auto capture_err = cudaStreamIsCapturing(stream, &capture_status);
     if (capture_err != cudaSuccess)
@@ -482,7 +486,11 @@ NCCLWindowBuffer NCCLWindowAllocator::allocateAndRegisterBuffer(ncclComm_t comm,
     // Step 3: Populate flag, reduce with min across ranks (0 if any rank failed), then read back.
     // H2D failure is non-fatal: warn and continue — device flag may be stale but the allreduce
     // must still be reached by all ranks. allreduce and D2H failures are catastrophic (throw).
+#ifdef TORCH_CUDA
     auto stream = at::cuda::getCurrentCUDAStream().stream();
+#else
+    auto stream = cudaStreamPerThread;
+#endif
     TLLM_CUDA_CHECK_WARN(cudaMemcpy(rankSyncFlag, &localAllocOk, sizeof(int), cudaMemcpyHostToDevice));
     TLLM_NCCL_CHECK(ncclAllReduce(rankSyncFlag, rankSyncFlag, 1, ncclInt32, ncclMin, comm, stream));
     TLLM_CUDA_CHECK_WARN(cudaStreamSynchronize(stream));

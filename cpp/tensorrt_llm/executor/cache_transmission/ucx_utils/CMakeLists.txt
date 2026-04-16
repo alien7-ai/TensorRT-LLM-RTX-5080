@@ -23,11 +23,13 @@ if(ENABLE_UCX)
                                                      ON)
   set(TOP_LEVEL_DIR "${PROJECT_SOURCE_DIR}/..")
   target_compile_definitions(${UCX_WRAPPER_TARGET}
-                             PUBLIC TOP_LEVEL_DIR="${TOP_LEVEL_DIR}")
+                             PUBLIC TOP_LEVEL_DIR="${TOP_LEVEL_DIR}"
+                             PRIVATE TORCH_CUDA=1)
 
   target_include_directories(${UCX_WRAPPER_TARGET}
                              PRIVATE ${PROJECT_SOURCE_DIR}/include)
   target_include_directories(${UCX_WRAPPER_TARGET} PRIVATE ${ZMQ_INCLUDE_DIRS})
+  target_include_directories(${UCX_WRAPPER_TARGET} PRIVATE ${Python3_INCLUDE_DIRS})
 
   target_link_libraries(${UCX_WRAPPER_TARGET}
                         PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,ucxx::ucxx>)
