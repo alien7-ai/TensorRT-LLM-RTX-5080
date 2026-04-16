@@ -18,8 +18,6 @@
 #include "tensorrt_llm/common/assert.h"
 #include "tensorrt_llm/common/cudaUtils.h"
 
-#include <ATen/ATen.h>
-
 #include "cutlass/cutlass.h"
 #include "cutlass/gemm/device/gemm_grouped.h"
 #include "cutlass/gemm/kernel/default_gemm_grouped.h"
@@ -96,14 +94,11 @@ void cudaGraphGroupedGemmTemplate(cutlass::gemm::GemmCoord* problemSizesPtr, int
             cutlass::cutlassGetStatusString(status));
     }
 
-    at::Tensor workspace;
     void* gemmWorkspace = nullptr;
     size_t const requiredWorkspace = gemmOp.get_workspace_size(args);
     if (requiredWorkspace > 0)
     {
-        auto const workspaceTensorOptions = at::TensorOptions().dtype(at::kByte).device(at::kCUDA);
-        workspace = at::empty({static_cast<int64_t>(requiredWorkspace)}, workspaceTensorOptions);
-        gemmWorkspace = workspace.data_ptr();
+        TLLM_CUDA_CHECK(cudaMalloc(&gemmWorkspace, requiredWorkspace));
     }
 
     cutlass::Status status = gemmOp.initialize(args, gemmWorkspace);
@@ -111,6 +106,10 @@ void cudaGraphGroupedGemmTemplate(cutlass::gemm::GemmCoord* problemSizesPtr, int
 
     status = gemmOp.run(stream);
     sync_check_cuda_error(stream);
+    if (gemmWorkspace != nullptr)
+    {
+        TLLM_CUDA_CHECK(cudaFree(gemmWorkspace));
+    }
     TLLM_CHECK_WITH_INFO(status == cutlass::Status::kSuccess, "Failed to execute grouped GEMM");
 }
 
@@ -258,14 +257,11 @@ void cudaGraphSplitKGroupedGemmTemplate(cutlass::gemm::GemmCoord* problemSizesPt
             problemCount, splitKSlices, cutlass::cutlassGetStatusString(status));
     }
 
-    at::Tensor workspace;
     void* gemmWorkspace = nullptr;
     size_t const requiredWorkspace = gemmOp.get_workspace_size(args);
     if (requiredWorkspace > 0)
     {
-        workspace = at::empty(
-            {static_cast<int64_t>(requiredWorkspace)}, at::TensorOptions().dtype(at::kByte).device(at::kCUDA));
-        gemmWorkspace = workspace.data_ptr();
+        TLLM_CUDA_CHECK(cudaMalloc(&gemmWorkspace, requiredWorkspace));
     }
 
     cutlass::Status status = gemmOp.initialize(args, gemmWorkspace);
@@ -275,6 +271,10 @@ void cudaGraphSplitKGroupedGemmTemplate(cutlass::gemm::GemmCoord* problemSizesPt
 
     status = gemmOp.run(stream);
     sync_check_cuda_error(stream);
+    if (gemmWorkspace != nullptr)
+    {
+        TLLM_CUDA_CHECK(cudaFree(gemmWorkspace));
+    }
     TLLM_CHECK_WITH_INFO(status == cutlass::Status::kSuccess,
         "Failed to execute split-K grouped GEMM. Problem count: %d, Split-K slices: %d, Error: %s", problemCount,
         splitKSlices, cutlass::cutlassGetStatusString(status));

@@ -915,6 +915,8 @@ def serialize_managed_weights(managed_weights: dict[str, np.ndarray],
             dtype = "I32"
         elif value.dtype == np.int8:
             dtype = "I8"
+        elif value.dtype == np.uint8:
+            dtype = "U8"
         else:
             raise RuntimeError(f"Unsupported dtype: {value.dtype}")
         header[name] = {
@@ -960,6 +962,10 @@ def deserialize_managed_weights(path: str | Path) -> dict[str, np.ndarray]:
                 dtype = np.int64
             elif dtype == "I32":
                 dtype = np.int32
+            elif dtype == "I8":
+                dtype = np.int8
+            elif dtype == "U8":
+                dtype = np.uint8
             else:
                 raise RuntimeError(f"Unsupported dtype: {dtype}")
 

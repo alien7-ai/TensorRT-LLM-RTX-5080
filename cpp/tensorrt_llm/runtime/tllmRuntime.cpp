@@ -521,13 +521,18 @@ void TllmRuntime::setInputTensorsImpl(SizeType32 contextIndex, TensorMap const& 
         auto const& tensor = pos->second;
         auto const tensorDtype = tensor->getDataType();
         auto const engineDtype = mEngine->getTensorDataType(name.c_str());
-        // WAR: TRT does not support mixed FP8 and FP16 input, so engine expects FP16 tensors.
+        // FP4 weights are packed as UINT8 in safetensors (no native FP4 dtype in the format).
+        bool const isFp4PackedAsUint8
+            = (engineDtype == nvinfer1::DataType::kFP4 && tensorDtype == nvinfer1::DataType::kUINT8);
+        // TRT does not support mixed FP8 and FP16 input, so engine expects FP16 tensors.
         TLLM_CHECK_WITH_INFO(tensorDtype == engineDtype
-                || (tensorDtype == nvinfer1::DataType::kFP8 && engineDtype == nvinfer1::DataType::kHALF),
+                || (tensorDtype == nvinfer1::DataType::kFP8 && engineDtype == nvinfer1::DataType::kHALF)
+                || isFp4PackedAsUint8,
             "%s: expected type %d, provided type %d", name.c_str(), static_cast<std::int32_t>(engineDtype),
             static_cast<std::int32_t>(tensorDtype));
 
-        auto tensorShape = tensor->getShape();
+        // FP4 is packed 2 elements/byte, so file dims are [rows, cols/2]; restore logical dims for TRT.
+        auto tensorShape = isFp4PackedAsUint8 ? mEngine->getTensorShape(name.c_str()) : tensor->getShape();
 
         // Change shape of `cache_indirection` for Variable-Beam-Width-Search
         // TODO: remove this hack if beamWidth of each request are passed into GptAttentionPlugin by input tensor
@@ -819,9 +824,15 @@ void TllmRuntime::loadManagedWeights(RawEngine const& rawEngine, int localRank)
         {
             TLLM_LOG_DEBUG("Loading managed weight: %s", name.c_str());
             auto const weight = managed_weights->getTensor(name.c_str());
-            TLLM_CHECK(weight->dtype() == engine.getTensorDataType(name.c_str()));
+            auto const engDtype = engine.getTensorDataType(name.c_str());
+            auto const fileDtype = weight->dtype();
+            // Safetensors has no FP4 dtype; FP4 managed weights are packed as UINT8.
+            TLLM_CHECK_WITH_INFO(fileDtype == engDtype
+                    || (engDtype == nvinfer1::DataType::kFP4 && fileDtype == nvinfer1::DataType::kUINT8),
+                "Managed weight '%s': file dtype %d incompatible with engine dtype %d", name.c_str(),
+                static_cast<int>(fileDtype), static_cast<int>(engDtype));
             auto weightsDevice
-                = std::shared_ptr<ITensor>{manager.allocate(MemoryType::kGPU, weight->trtDims(), weight->dtype())};
+                = std::shared_ptr<ITensor>{manager.allocate(MemoryType::kGPU, weight->trtDims(), fileDtype)};
             manager.copy(weight->data(), *weightsDevice, MemoryType::kCPU);
             mManagedWeightsMap.insert(std::make_pair(name, weightsDevice));
         }
