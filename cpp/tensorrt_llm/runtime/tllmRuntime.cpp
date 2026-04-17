@@ -15,6 +15,7 @@
  */
 #include "tllmRuntime.h"
 #include "common.h"
+#include "tllmBuffers.h"
 #include "tensorrt_llm/common/assert.h"
 #include "tensorrt_llm/common/logger.h"
 #include "tensorrt_llm/common/nvtxUtils.h"
@@ -820,10 +821,10 @@ void TllmRuntime::loadManagedWeights(RawEngine const& rawEngine, int localRank)
         auto weightPath
             = enginePath->parent_path() / ("rank" + std::to_string(localRank) + "_managed_weights.safetensors");
         auto managed_weights = common::safetensors::ISafeTensor::open(weightPath.string().c_str());
-        // Trim the async pool to reclaim idle reserved VRAM before allocating managed weights.
-        // On memory-constrained GPUs this maximises the chance of a pure-VRAM allocation;
-        // if it still fails, fall back to unified memory (UVM) so the weight is GPU-accessible
-        // via page migration without hard-OOMing.
+        // Trim idle VRAM in the async pool so the managed weight allocation has the best
+        // chance of fitting in VRAM via cudaMalloc.  If it still OOMs, fall back to
+        // mapped pinned host memory: cudaHostAllocMapped gives the GPU a device-side
+        // pointer via PCIe zero-copy, avoiding both VRAM consumption and UVM migration.
         manager.memoryPoolTrimTo(0);
         for (auto const& name : managed_weights->keys())
         {
@@ -840,14 +841,25 @@ void TllmRuntime::loadManagedWeights(RawEngine const& rawEngine, int localRank)
             try
             {
                 weightsDevice = std::shared_ptr<ITensor>{BufferManager::gpuSync(weight->trtDims(), fileDtype)};
+                manager.copy(weight->data(), *weightsDevice, MemoryType::kCPU);
             }
             catch (std::exception const&)
             {
-                TLLM_LOG_WARNING("Managed weight '%s': VRAM exhausted after pool trim, falling back to UVM",
+                TLLM_LOG_WARNING(
+                    "Managed weight '%s': VRAM exhausted after pool trim, falling back to mapped pinned memory",
                     name.c_str());
-                weightsDevice = std::shared_ptr<ITensor>{manager.allocate(MemoryType::kUVM, weight->trtDims(), fileDtype)};
+                std::size_t const nbytes
+                    = ITensor::volumeNonNegative(weight->trtDims()) * BufferDataType(fileDtype).getSizeInBits() / 8;
+                void* hostPtr = nullptr;
+                TLLM_CUDA_CHECK(cudaHostAlloc(&hostPtr, nbytes, cudaHostAllocMapped | cudaHostAllocPortable));
+                std::memcpy(hostPtr, weight->data(), nbytes);
+                void* devPtr = nullptr;
+                TLLM_CUDA_CHECK(cudaHostGetDevicePointer(&devPtr, hostPtr, 0));
+                weightsDevice = std::shared_ptr<ITensor>(
+                    new GenericTensor<GpuBorrowingAllocator>(
+                        weight->trtDims(), fileDtype, GpuBorrowingAllocator{devPtr, nbytes}),
+                    [hostPtr](ITensor* t) { delete t; cudaFreeHost(hostPtr); });
             }
-            manager.copy(weight->data(), *weightsDevice, MemoryType::kCPU);
             mManagedWeightsMap.insert(std::make_pair(name, weightsDevice));
         }
     }
