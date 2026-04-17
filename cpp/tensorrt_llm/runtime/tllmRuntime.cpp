@@ -820,6 +820,11 @@ void TllmRuntime::loadManagedWeights(RawEngine const& rawEngine, int localRank)
         auto weightPath
             = enginePath->parent_path() / ("rank" + std::to_string(localRank) + "_managed_weights.safetensors");
         auto managed_weights = common::safetensors::ISafeTensor::open(weightPath.string().c_str());
+        // Trim the async pool to reclaim idle reserved VRAM before allocating managed weights.
+        // On memory-constrained GPUs this maximises the chance of a pure-VRAM allocation;
+        // if it still fails, fall back to unified memory (UVM) so the weight is GPU-accessible
+        // via page migration without hard-OOMing.
+        manager.memoryPoolTrimTo(0);
         for (auto const& name : managed_weights->keys())
         {
             TLLM_LOG_DEBUG("Loading managed weight: %s", name.c_str());
@@ -831,8 +836,17 @@ void TllmRuntime::loadManagedWeights(RawEngine const& rawEngine, int localRank)
                     || (engDtype == nvinfer1::DataType::kFP4 && fileDtype == nvinfer1::DataType::kUINT8),
                 "Managed weight '%s': file dtype %d incompatible with engine dtype %d", name.c_str(),
                 static_cast<int>(fileDtype), static_cast<int>(engDtype));
-            auto weightsDevice
-                = std::shared_ptr<ITensor>{manager.allocate(MemoryType::kGPU, weight->trtDims(), fileDtype)};
+            std::shared_ptr<ITensor> weightsDevice;
+            try
+            {
+                weightsDevice = std::shared_ptr<ITensor>{BufferManager::gpuSync(weight->trtDims(), fileDtype)};
+            }
+            catch (std::exception const&)
+            {
+                TLLM_LOG_WARNING("Managed weight '%s': VRAM exhausted after pool trim, falling back to UVM",
+                    name.c_str());
+                weightsDevice = std::shared_ptr<ITensor>{manager.allocate(MemoryType::kUVM, weight->trtDims(), fileDtype)};
+            }
             manager.copy(weight->data(), *weightsDevice, MemoryType::kCPU);
             mManagedWeightsMap.insert(std::make_pair(name, weightsDevice));
         }
